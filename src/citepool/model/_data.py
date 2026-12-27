@@ -23,8 +23,10 @@ def register_anndata(adata, *, batch_key='batch', layer=None,
     """Validate raw counts and store a serializable input registry in ``uns``."""
     if adata.isbacked:
         raise ValueError('Load AnnData into memory before setup_anndata')
-    if not adata.obs_names.is_unique or not adata.var_names.is_unique:
-        raise ValueError('Cell and feature names must be unique')
+    if not adata.obs_names.is_unique:
+        raise ValueError('Cell names must be unique')
+    if protein_expression_obsm_key is not None and not adata.var_names.is_unique:
+        raise ValueError('RNA feature names must be unique')
     if adata.n_obs == 0 or adata.n_vars == 0:
         raise ValueError('AnnData must contain cells and RNA features')
     if batch_key not in adata.obs or adata.obs[batch_key].isna().any():
@@ -37,6 +39,10 @@ def register_anndata(adata, *, batch_key='batch', layer=None,
         if feature_type_key not in adata.var:
             raise ValueError('Provide a protein obsm matrix or feature-type annotations')
         types = adata.var[feature_type_key].astype(str)
+        # An RNA gene and its antibody can share a symbol. The stages select
+        # their own modality by position before looking up names.
+        if not pd.MultiIndex.from_arrays([types, adata.var_names]).is_unique:
+            raise ValueError('Feature names must be unique within each modality')
         if not types.eq('Gene Expression').any() or not types.eq('Antibody Capture').any():
             raise ValueError('Combined input needs Gene Expression and Antibody Capture features')
         proteins = counts[:, types.eq('Antibody Capture').to_numpy()]
@@ -105,9 +111,6 @@ def prepare_input(adata):
         combined_var = pd.concat([var, protein_var])
         matrix = sparse.hstack([sparse.csr_matrix(counts), sparse.csr_matrix(protein_values)], format='csr')
         result = AnnData(X=matrix, obs=obs, var=combined_var)
-        if not result.var_names.is_unique:
-            # Preserve feature_name; only internal matrix IDs gain a suffix.
-            result.var_names_make_unique()
     mask_key = registry['protein_measurement_mask_obsm_key']
     # Preserve the existing internal measurement-mask convention too.
     if not mask_key and 'protein_measurement_mask' in adata.obsm:
@@ -116,6 +119,8 @@ def prepare_input(adata):
         mask = adata.obsm[mask_key]
         if not key and mask.shape == adata.shape:
             mask = np.asarray(mask)[:, result.var.feature_types.eq('Antibody Capture').to_numpy()] if isinstance(mask, pd.DataFrame) else mask[:, result.var.feature_types.eq('Antibody Capture').to_numpy()]
-        result.obsm['protein_measurement_mask'] = mask.copy()
+        result.obsm['protein_measurement_mask'] = (
+            mask.toarray() if sparse.issparse(mask) else mask.copy()
+        )
     result.uns[REGISTRY_KEY] = dict(registry)
     return result

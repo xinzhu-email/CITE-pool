@@ -53,6 +53,34 @@ def write_run(root, **kwargs):
 
 
 class ModelApiTests(unittest.TestCase):
+    def test_shared_rna_and_antibody_names_preserved(self):
+        data = input_data()
+        data.var_names = ['CD3', 'g2']
+        data.obsm['measured'] = sparse.csr_matrix(data.obsm['measured'])
+        register(data)
+        combined = prepare_input(data)
+        CITEPool.setup_anndata(combined)
+        converted = prepare_input(combined)
+        self.assertEqual(converted.var_names.tolist(), ['CD3', 'g2', 'CD3', 'CD19'])
+        self.assertEqual(converted.var.feature_name.tolist(), converted.var_names.tolist())
+        np.testing.assert_array_equal(converted.obsm['protein_measurement_mask'],
+                                      data.obsm['measured'].toarray())
+        for names in (['CD3', 'CD3', 'CD3', 'CD19'], ['CD3', 'g2', 'CD3', 'CD3']):
+            combined.var_names = names
+            with self.assertRaisesRegex(ValueError, 'within each modality'):
+                CITEPool.setup_anndata(combined)
+
+    def test_unmasked_file_does_not_request_measurement_mask(self):
+        data = input_data()
+        CITEPool.setup_anndata(data, batch_key='donor', protein_expression_obsm_key='adt')
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'input.h5ad'
+            prepare_input(data).write_h5ad(path)
+            with patch('citepool_baseline.model._citepool.fit') as mocked:
+                mocked.side_effect = lambda path, output, **kw: write_run(output, **kw)
+                CITEPool(path).train(Path(tmp) / 'out')
+            self.assertFalse(mocked.call_args.kwargs.get('cytofuse_args'))
+
     def test_obsm_conversion_preserves_counts_masks_and_user_input(self):
         data = input_data(); register(data)
         converted = prepare_input(data)
@@ -96,6 +124,8 @@ class ModelApiTests(unittest.TestCase):
             with patch('citepool_baseline.model._citepool.fit', side_effect=fake_fit):
                 model.train(root, device='cpu', scvi_epochs=1, scanvi_epochs=1)
             self.assertTrue(seen['all_proteins']); self.assertTrue(seen['enable_rna_refinement'])
+            self.assertEqual(seen['cytofuse_args'],
+                             ('--protein-mask-obsm-key', 'protein_measurement_mask'))
             self.assertEqual(seen['initial_resolution'], 1.5)
             self.assertEqual(seen['batch_key'], 'batch')
             self.assertTrue(model.is_trained)

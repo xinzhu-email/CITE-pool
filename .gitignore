@@ -5,3 +5,15 @@ build/
 dist/
 .pytest_cache/
 .venv/
+/runs/
+/outputs/
+/plots/
+/full/
+/data/**/*.h5ad
+!/data/section1/intersection/expr1.h5ad
+/data/section1/full_panel/
+/data/section2/
+/data/section3/
+/data/section4/
+/results/*
+!/results/metrics.csv

@@ -26,17 +26,15 @@ src/citepool_baseline/
   __main__.py                historical CLI alias
 ```
 
-Old flat compatibility scripts, duplicated package trees, build products, and
-unused standalone-engine platform/atlas utilities have been backed up outside
-the source directory. The active identity module still constructs CITEpool's
-resolution-aware atlas and parent-set constraints.
+The identity module constructs CITEpool's resolution-aware atlas and parent-set
+constraints.
 
 ## Model lifecycle
 
 `CITEPool.setup_anndata(adata, *, batch_key="batch", layer=None,
 protein_expression_obsm_key=None, protein_names_uns_key=None,
 protein_measurement_mask_obsm_key=None, feature_type_key="feature_types")`
-validates finite nonnegative count data, unique cells/features/markers, batches,
+validates finite nonnegative count data, unique cells, unique names within each modality, batches,
 and measured-protein masks. Registration is stored in `adata.uns` and survives
 H5AD serialization. AnnData must be in memory. Normalized/log-transformed
 expression must not be supplied in the registered count matrix.
@@ -87,8 +85,10 @@ Target preparation returns `target` (protein target H5AD) and `taxonomy`
 The identity summary describes the inferred marker states and identity
 hierarchy. Protein identity artifacts are under `tables/` and include
 `cell_taxonomy_assignments.csv`, `taxonomy_nodes.csv`, and `taxonomy_states.csv`.
-The representation requires these tables and their explicit parent-set
-relations. The first fitted embedding is
+For representation learning, supply `tables/cell_taxonomy_assignments.csv`
+and `tables/taxonomy_edges.csv` under `taxonomy_dir`. An optional
+`tables/resolution_atlas_edges.csv` supplies additional parent sets.
+The first fitted embedding is
 `initial/official_scanvi_parent_set.h5ad`.
 
 ```python

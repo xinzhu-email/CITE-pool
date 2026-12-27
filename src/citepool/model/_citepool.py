@@ -106,6 +106,8 @@ class CITEPool:
             source = self.adata
         from ._data import prepare_input
         canonical = prepare_input(source)
+        if 'protein_measurement_mask' in canonical.obsm:
+            options['cytofuse_args'] = ('--protein-mask-obsm-key', 'protein_measurement_mask')
         # Internal stages consume canonical obs.batch, regardless of user key.
         options['batch_key'] = 'batch'
         if output_dir.exists() and any(output_dir.iterdir()):

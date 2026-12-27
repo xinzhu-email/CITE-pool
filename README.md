@@ -6,7 +6,22 @@ through conserved RNA structure. Its protein identity engine (derived from
 CytoFuse) is included inside CITEpool; no separate CytoFuse installation or
 source checkout is needed.
 
-## Installation
+## Reproduce the experiments
+
+[Four section scripts](experiments/README.md) · [Reference metrics](results/metrics.csv) · [Data layout](data/README.md)
+
+The GitHub clone contains the two-batch, 72-protein example. Run these commands from the repository root in a Python 3.10 environment with CUDA-enabled PyTorch 2.5.1. The scripts use the source in this checkout.
+
+```bash
+python -m pip install -r requirements.txt
+python experiments/section1/run.py --case intersection/expr1
+```
+
+Open `outputs/section1/intersection/expr1/metrics.csv`. The reference run produced 9 identities for 19,083 cells, AMI 0.8090 and ARI 0.7704. A single GPU is sufficient. Hardware and software differences can change individual assignments.
+
+The complete reproducibility archive includes the other ten inputs and saved predictions. To run all sections, use that archive directly or add its prepared section folders under `data/`. The [experiment guide](experiments/README.md) gives one command per section. The example data and experiment scripts are distributed through the repository and the archive.
+
+## Install the Python API
 
 Python 3.10 or newer is required. Install the package from this directory:
 
@@ -23,24 +38,6 @@ pip install /path/to/citepool-3.0.1-py3-none-any.whl
 For development use `pip install -e .`. Benchmark scoring is optional:
 `pip install '.[benchmark]'`. The training integration currently supports
 scvi-tools 1.3.x; this is declared in the package dependencies.
-
-## Run the bundled section-1 test data
-
-A fresh clone includes one complete 72-protein, two-batch section-1 input at
-`data/section1/intersection/expr1.h5ad`.  It is the only dataset distributed
-with this repository.  Install the package, then run:
-
-```bash
-python experiments/section1/run.py --output results/section1_expr1
-```
-
-The command runs protein identity inference, RNA representation learning and
-RNA refinement.  Use `--device cpu` when no CUDA device is available, or
-`--resolution 1.5` to change the protein initialization resolution.  The
-published experiment settings are in
-[`experiments/section1/parameters.json`](experiments/section1/parameters.json).
-Settings and training calls for the other final result sections are in
-[`experiments/`](experiments/README.md); only the expr1 test dataset is bundled.
 
 ## Model API
 
@@ -87,7 +84,10 @@ model.train("my_run", device="cuda")
 ```
 
 Combined input requires `var["feature_types"]` values `"Gene Expression"` and
-`"Antibody Capture"`. To register an in-memory combined object, omit
+`"Antibody Capture"`. RNA and protein names must be unique within each modality.
+A symbol shared across modalities is kept unchanged. The high-level API forwards
+`obsm["protein_measurement_mask"]` to protein identity inference and target preparation.
+To register an in-memory combined object, omit
 `protein_expression_obsm_key`. A custom feature-type key can be registered
 with `feature_type_key=...`; any batch column can be registered via `batch_key`.
 The internal conversion preserves RNA/protein counts and measurement masks,
@@ -135,7 +135,7 @@ See [docs/api.md](docs/api.md) for exact artifact contracts and configuration ex
 
 ## Defaults and advanced settings
 
-Defaults match the final section1/section2 configuration: all measured
+The default workflow for both protein panels uses all measured
 proteins, taxonomy identity readout, initial resolution 1.0, RNA refinement
 on, protein seed 0, training seed 2026, and SCVI/SCANVI epochs 100/50.
 RNA separation cutoff is 0.5, dip cutoff 0.00495, BIC gain per cell 0.1
@@ -184,7 +184,7 @@ API contracts are documented in
 ## Source layout
 
 ```text
-citepool_baseline/
+CITEpool/
   pyproject.toml
   README.md
   src/
@@ -200,6 +200,3 @@ citepool_baseline/
   examples/
   docs/
 ```
-
-Build/cache artifacts and old documentation are outside this source directory.
-New release archives are written to `CITEpool/releases/citepool/3.0.1/`.

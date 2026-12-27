@@ -1,11 +1,10 @@
 # Internal protein identity engine provenance
 
 On 2026-09-18 the engine implementation moved to `identity/_engine/`.
-The `cytofuse/` directory now contains compatibility imports only. Historical
-source mappings below describe the original copy, not a separate dependency.
+The compatibility imports live in `src/citepool_baseline/__init__.py`.
+The historical source mappings below describe the original copy.
 
-The CITE-seq CytoFuse engine in this package was copied on 2026-09-08 from the
-working tree at `/home/xinzhu/CITEpool/CytoFuse`:
+The original CytoFuse source tree was imported on 2026-09-08.
 
 - `forcitepool/run.py` → `cytofuse/runner.py`
 - `forcitepool/tree.py` → `cytofuse/tree.py`
