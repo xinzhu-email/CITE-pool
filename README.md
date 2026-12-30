@@ -2,7 +2,7 @@
 
 CITEpool learns cell identities from protein measurements, refines them with RNA and transfers them to RNA-only cells. The resulting identities and selected genes guide a fixed-label scANVI model with a protein decoder.
 
-> **Large data files.** The bundled example is about 82 MiB and needs no additional data. Prepared inputs for all four sections total about 1.50 GiB. Raw downloads can be much larger. Check the [data guide](data/README.md) and available disk space before downloading.
+> **Large data files.** The bundled example is about 82 MiB and needs no additional data. Raw study downloads can be many gigabytes. Check the [data guide](data/README.md) and available disk space before downloading.
 
 ## Run the bundled example
 
@@ -15,7 +15,7 @@ python examples/two_batch.py
 
 The example includes 19,083 cells from two batches and 72 shared proteins. It removes the annotation before training and uses it only to score the final identities. The full run trains both scVI and scANVI. CUDA is selected when available. CPU runs take longer and can give different results.
 
-At resolution 1.0 our CUDA run returned 13 identities, AMI 0.8171 and ARI 0.8360. The embedding has 32 dimensions and the decoder predicts 72 proteins. RNA and antibody features can share names in the combined input. Keep their original names and use the feature type to distinguish them.
+RNA and antibody features can share names in the combined input. Keep their original names and use the feature type to distinguish them.
 
 ## Python API
 
@@ -41,6 +41,6 @@ Input can be an AnnData object or an H5AD path. Supply raw counts in `X`, unique
 
 ## Experiments
 
-The [data guide](data/README.md) links to the source datasets. Only the two-batch example is bundled. The [four experiment scripts](experiments/README.md) show the inputs, settings and model calls for the main analyses. They require the prepared study inputs.
+The [data guide](data/README.md) links to the source datasets. Only the two-batch example is bundled. The [four experiment scripts](experiments/README.md) start from measurements and build their own identity trees. Models and tables are created locally under `outputs/`.
 
 For the reference environment set `OMP_NUM_THREADS`, `OPENBLAS_NUM_THREADS`, `MKL_NUM_THREADS` and `NUMBA_NUM_THREADS` to 1 before running Python. To run the small CPU tests use `python -m unittest discover -s tests`.

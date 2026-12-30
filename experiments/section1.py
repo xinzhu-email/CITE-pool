@@ -25,6 +25,45 @@ import citepool as cp
 TARGETS = {"CD19": "B", "CD4": "CD4", "CD8": "CD8", "CD56": "NK", "CD14": "cMono"}
 
 
+def figure_2e(tree, subtype):
+    """Compare each terminal RNA pseudo-marker with the model's final calls."""
+    pred = tree.labels.pred
+    counts = pd.crosstab(pred, subtype.loc[pred.index])
+    rows, histograms = [], []
+    # log10(p / (1 - p)) = logit / ln(10), even for nearly saturated sigmoid scores.
+    bins = np.arange(-30, 30.001, 0.4)
+    for leaf, parent, z in tree.terminal_logits():
+        target = pred.loc[z.index].eq(leaf)
+        if target.nunique() < 2:
+            continue
+        rows.append({
+            "node": leaf,
+            "cell_type": counts.loc[leaf].idxmax(),
+            "comparison_pool": parent or "all cells",
+            "n_positive": target.sum(),
+            "n_negative": (~target).sum(),
+            "AUROC": roc_auc_score(target, z),
+        })
+        log_odds = z / np.log(10)
+        edges = bins.copy()
+        edges[0] = min(edges[0], log_odds.min())
+        edges[-1] = max(edges[-1], log_odds.max())
+        for positive in (False, True):
+            n = np.histogram(log_odds[target == positive], bins=edges)[0]
+            histograms.append(pd.DataFrame({
+                "node": leaf,
+                "target": positive,
+                "log10_odds_from": edges[:-1],
+                "log10_odds_to": edges[1:],
+                "count": n,
+                "density": n / n.sum() / np.diff(edges),
+            }))
+    if not rows:
+        raise ValueError("Figure 2e requires at least two predicted identities")
+    pd.DataFrame(rows).to_csv(tree.path / "figure_2e.csv", index=False)
+    pd.concat(histograms).to_csv(tree.path / "figure_2e_histograms.csv", index=False)
+
+
 def figure_2f(source, out):
     """Hold out five antibodies from all three batches and score RNA pseudo-markers."""
     cells = ad.read_h5ad(source)
@@ -94,10 +133,21 @@ if __name__ == "__main__":
     out = base / "outputs/section1"
 
     parser = ArgumentParser()
-    parser.add_argument(
+    single = parser.add_mutually_exclusive_group()
+    single.add_argument(
+        "--figure-2e-only", action="store_true", help="Fit only the 7-batch RNA pseudo-markers"
+    )
+    single.add_argument(
         "--figure-2f-only", action="store_true", help="Run just the masked experiment"
     )
-    if parser.parse_args().figure_2f_only:
+    args = parser.parse_args()
+    if args.figure_2e_only:
+        cells = ad.read_h5ad(data / "intersection/expr3.h5ad")
+        subtype = cells.obs.pop("subtype")
+        tree = cp.fit_identity(cells, out / "figure_2e", resolution=1.5)
+        figure_2e(tree, subtype)
+        raise SystemExit(0)
+    if args.figure_2f_only:
         figure_2f(data / "intersection/expr2.h5ad", out / "masked")
         raise SystemExit(0)
 
@@ -111,6 +161,13 @@ if __name__ == "__main__":
         source = data / panel / f"{experiment}.h5ad"
         for resolution in (0.1, 0.5, 1.0, 1.5):
             dest = out / panel / experiment / f"r{resolution:.1f}"
-            cp.fit(source, dest, resolution=resolution)
+            if (panel, experiment, resolution) == ("intersection", "expr3", 1.5):
+                cells = ad.read_h5ad(source)
+                subtype = cells.obs.pop("subtype")
+                run = cp.fit(cells, dest, resolution=resolution)
+                figure_2e(cp.IdentityRun(run.path / "identity"), subtype)
+                del cells
+            else:
+                cp.fit(source, dest, resolution=resolution)
 
     figure_2f(data / "intersection/expr2.h5ad", out / "masked")

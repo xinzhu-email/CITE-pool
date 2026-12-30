@@ -78,18 +78,41 @@ class IdentityRun:
             self.path / "predictions.csv.gz", dtype=str, keep_default_na=False
         ).set_index("id")
 
+    def _logits(self, filename, ids):
+        with np.load(self.path / filename) as scores:
+            z = scores["logits"].astype(np.float64)
+            names = scores["leaves"]
+            if "ids" in scores and not np.array_equal(scores["ids"], ids):
+                raise ValueError("RNA scores and cell IDs are out of order")
+        if not np.isfinite(z).all():
+            raise ValueError("Non-finite RNA scores")
+        return pd.DataFrame(z, index=ids, columns=names)
+
     @property
     def root_pseudomarkers(self) -> pd.DataFrame:
         """Independent sigmoid scores from the first RNA heads, before local splits."""
         calls = self.labels
-        with np.load(self.path / "root_scores.npz") as scores:
-            z = scores["logits"].astype(np.float64)
-            names = scores["leaves"]
-            if "ids" in scores and not np.array_equal(scores["ids"], calls.index):
-                raise ValueError("Root scores and cell IDs are out of order")
-        if not np.isfinite(z).all() or not np.array_equal(names[z.argmax(1)], calls.root):
+        z = self._logits("root_scores.npz", calls.index)
+        if not z.idxmax(axis=1).equals(calls.root):
             raise ValueError("Root scores disagree with the assigned identities")
-        return pd.DataFrame(expit(z), index=calls.index, columns=names)
+        return expit(z)
+
+    def terminal_logits(self):
+        """Yield (leaf, parent, RNA logit series) in each leaf's comparison population.
+
+        An unsplit root has parent None and scores for every cell. A refined
+        leaf has scores only for cells routed through its immediate parent.
+        """
+        calls = self.labels
+        roots = self._logits("root_scores.npz", calls.index)
+        for leaf in calls.pred.unique():
+            if leaf in roots:
+                yield leaf, None, roots[leaf]
+            else:
+                parent = leaf.rsplit(".", 1)[0]
+                ids = calls.index[calls.pred.str.startswith(parent + ".")]
+                local = self._logits(f"{parent}.scores.npz", ids)
+                yield leaf, parent, local[leaf]
 
     @property
     def markers(self):

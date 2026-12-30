@@ -83,6 +83,10 @@ class RefinementTest(unittest.TestCase):
             ck = torch.load(Path(tmp) / "A.pt", map_location="cpu", weights_only=True)
             self.assertEqual(ck["leaves"], ["A.0", "A.1"])
             self.assertEqual(ck["genes"], genes.tolist())
+            with np.load(Path(tmp) / "A.scores.npz") as scores:
+                np.testing.assert_array_equal(scores["ids"], a.obs_names)
+                np.testing.assert_array_equal(scores["leaves"], ck["leaves"])
+                self.assertEqual(scores["logits"].shape, (len(a), 2))
             m = StagedIdentity(len(ck["genes"]), ck["state"]["support"])
             m.load_state_dict(ck["state"])
 

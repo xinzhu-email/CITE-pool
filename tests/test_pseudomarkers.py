@@ -1,4 +1,4 @@
-"""Figure 2f uses independent global RNA scores across cells."""
+"""Check global RNA scores and the comparison population of each local head."""
 
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -11,7 +11,7 @@ import pandas as pd
 from scipy.special import expit
 
 from citepool import IdentityRun
-from experiments.section1 import figure_2f
+from experiments.section1 import figure_2e, figure_2f
 
 
 class PseudoMarkerTests(unittest.TestCase):
@@ -35,6 +35,31 @@ class PseudoMarkerTests(unittest.TestCase):
         self.tree.labels.iloc[::-1].to_csv(self.tree.path / "predictions.csv.gz")
         with self.assertRaisesRegex(ValueError, "cell IDs"):
             _ = self.tree.root_pseudomarkers
+
+    def test_terminal_heads_use_immediate_parent_and_unsplit_roots_use_all_cells(self):
+        root = np.array(list("aaaabb"))
+        pred = ["a.0.0", "a.0.1", "a.1", "a.1", "b", "b"]
+        pd.DataFrame(dict(id=self.ids, root=root, pred=pred)).to_csv(
+            self.tree.path / "predictions.csv.gz", index=False
+        )
+        for parent, n, labels, z in [
+            ("root", 6, ["a", "b"], [2, 3, 4, 5, -1, -2]),
+            ("a", 4, ["a.0", "a.1"], [2, 3, -1, -2]),
+            ("a.0", 2, ["a.0.0", "a.0.1"], [100, 90]),
+        ]:
+            file = "root_scores.npz" if parent == "root" else f"{parent}.scores.npz"
+            np.savez(self.tree.path / file, logits=np.c_[z, np.negative(z)],
+                     ids=self.ids[:n], leaves=labels)
+        subtype = pd.Series(["CD4", "CD4", "CD4", "CD4", "B", "B"], index=self.ids)
+        figure_2e(self.tree, subtype.iloc[::-1])
+        table = pd.read_csv(self.tree.path / "figure_2e.csv", index_col="node")
+        self.assertEqual(table.n_negative.to_dict(), {"a.0.0": 1, "a.0.1": 1, "a.1": 2, "b": 4})
+        self.assertEqual(table.loc["a.0.0", "comparison_pool"], "a.0")
+        self.assertEqual(table.loc["b", "cell_type"], "B")
+        self.assertTrue(table.AUROC.eq(1).all())
+        hist = pd.read_csv(self.tree.path / "figure_2e_histograms.csv")
+        self.assertEqual(hist.groupby("node")["count"].sum().to_dict(),
+                         {"a.0.0": 2, "a.0.1": 2, "a.1": 4, "b": 6})
 
     def test_held_out_antibodies_and_repeated_lineage(self):
         proteins = ["CD19", "CD4", "CD8", "CD56", "CD14", "CD20"]

@@ -41,7 +41,7 @@ def refine(a, roots, genes, x, output_dir, *, device="cpu", seed=2026):
         Global classifier gene names and its transformed cell-by-gene matrix.
     output_dir
         Folder for predictions.csv.gz, nodes.csv, decisions.csv, folds.csv
-        and the transfer checkpoints of retained internal nodes.
+        and the transfer checkpoints and RNA logits of retained splits.
     device, seed
         PyTorch device and random seed for each sibling fit.
 
@@ -133,6 +133,9 @@ def refine(a, roots, genes, x, output_dir, *, device="cpu", seed=2026):
         if keep:
             row["axis"] = proposal.axis
             pred[ix] = np.asarray(leaves)[child]
+            np.savez_compressed(
+                out / f"{name}.scores.npz", ids=ids[ix], leaves=leaves, logits=logits
+            )
             checkpoint = dict(
                 state=model.cpu().state_dict(), batches=np.unique(b).tolist(),
                 genes=hvg + genes[extras].tolist(), leaves=leaves, hvg=hvg,
