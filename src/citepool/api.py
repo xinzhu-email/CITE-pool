@@ -11,6 +11,7 @@ from ._markers import effective_weights, marker_table
 from .identity import ProteinIdentityConfig, infer_identity
 from .classifier import fit_root, select, transform
 from .refinement import refine
+from .refinement import _otsu
 
 
 def _protein_tree(source, output, resolution, device, normalization):
@@ -128,6 +129,8 @@ def fit_identity(
         seed=seed,
         device=device,
         refinement_device=local_device,
+        rna_projection=dict(method="soft_otsu", slope=_otsu.SLOPE, steps=_otsu.STEPS,
+                            learning_rate=_otsu.LEARNING_RATE),
         genes=len(names),
         source=(
             "rna" if rna_only else ("inferred" if (out / "protein").exists() else "supplied")

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "citepool"
-version = "4.0.0"
+version = "4.1.0"
 description = "Cross-batch cell identities, RNA refinement, transfer and protein prediction for CITE-seq"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -17,6 +17,11 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["build"]
+
+[project.urls]
+Repository = "https://github.com/xinzhu-email/CITE-pool"
+Releases = "https://github.com/xinzhu-email/CITE-pool/releases"
+Issues = "https://github.com/xinzhu-email/CITE-pool/issues"
 
 [tool.setuptools.packages.find]
 where = ["src"]

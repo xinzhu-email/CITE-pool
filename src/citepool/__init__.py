@@ -1,6 +1,6 @@
 """CITEpool for CITE-seq and RNA-only transfer."""
 
-__version__ = "4.0.0"
+__version__ = "4.1.0"
 
 from .api import fit, fit_identity
 from ._io import CITEpoolRun, IdentityRun

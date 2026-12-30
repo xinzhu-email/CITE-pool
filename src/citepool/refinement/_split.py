@@ -75,6 +75,26 @@ def _evaluate(z, criteria, seed):
     return pair, labels, passed, information
 
 
+def initial_groups(scores, groups, seed):
+    """Fit per-batch GMMs on the supplied projection, leaving failed rows unlabelled."""
+    labels = np.full(len(scores), -1)
+    info, support = 0.0, 0
+    for mask in groups.values():
+        z = scores[mask]
+        if np.ptp(z) == 0:
+            continue
+        _, y, passed, information = _evaluate(z, _INITIAL, seed)
+        if passed:
+            labels[mask] = y
+            support += 1
+            info += information
+    return labels, support, info / len(groups)
+
+
+def enough_support(labels, support, required):
+    return support >= required and min((labels == 0).sum(), (labels == 1).sum()) >= 50
+
+
 def propose(u, batch, groups, required, seed):
     """Rank candidate axes by mean variance, then by GMM assignment information."""
     directions, params = [], []
@@ -100,19 +120,9 @@ def propose(u, batch, groups, required, seed):
     choices = []
     for j in np.argsort(-variance, kind="stable")[:3]:
         axis, loading, mu, sd = params[j]
-        labels = np.full(len(batch), -1)
-        info, support = 0.0, 0
-        for mask in groups.values():
-            z = scores[j, mask]
-            if np.ptp(z) == 0:
-                continue
-            _, y, passed, information = _evaluate(z, _INITIAL, seed)
-            if passed:
-                labels[mask] = y
-                support += 1
-                info += information
-        if support >= required and min((labels == 0).sum(), (labels == 1).sum()) >= 50:
-            choices.append(Proposal(axis, labels, loading, mu, sd, support, info / len(groups)))
+        labels, support, info = initial_groups(scores[j], groups, seed)
+        if enough_support(labels, support, required):
+            choices.append(Proposal(axis, labels, loading, mu, sd, support, info))
     return max(choices, key=lambda s: (s.score, s.support), default=None)
 
 

@@ -10,25 +10,25 @@ import scanpy as sc
 import torch
 
 from ..classifier import local_fit
-from ._split import child_eligibility, propose, required_batches, route
+from ._otsu import rotate
+from ._split import child_eligibility, enough_support, initial_groups, propose, required_batches, route
 from ._validation import node_hvgs, validate
 
 
-def _features(data, genes, x, ix, u, mask, proposal):
+def _features(data, genes, x, ix, local, mask, loading):
     hvg = data.var_names[mask].tolist()
     extras = np.flatnonzero(~np.isin(genes, hvg))
-    local = (u - proposal.mean) / proposal.sd
-    features = np.empty((len(ix), u.shape[1] + len(extras)), dtype=np.float32)
-    features[:, :u.shape[1]] = local
-    features[:, u.shape[1]:] = x[np.ix_(ix, extras)]
+    features = np.empty((len(ix), local.shape[1] + len(extras)), dtype=np.float32)
+    features[:, :local.shape[1]] = local
+    features[:, local.shape[1]:] = x[np.ix_(ix, extras)]
     init = np.zeros((2, features.shape[1]), dtype=np.float32)
-    init[1, :u.shape[1]] = proposal.loading
+    init[1, :local.shape[1]] = loading
     init[0] = -init[1]
     return features, init, hvg, extras
 
 
 def refine(a, roots, genes, x, output_dir, *, device="cpu", seed=2026):
-    """Refine cell identities recursively from sparse RNA counts.
+    """Refine identities using PCA/GMM initialization and a soft Otsu projection.
 
     Parameters
     ----------
@@ -105,15 +105,28 @@ def refine(a, roots, genes, x, output_dir, *, device="cpu", seed=2026):
         if proposal is None:
             row["status"] = "no_candidate"
             return
-        features, init, hvg, extras = _features(data, genes, x, ix, u, mask, proposal)
-        y = proposal.labels
+        local = (u - proposal.mean) / proposal.sd
+        del u
+        rotation = rotate(local, b, proposal.labels, proposal.loading)
+        # Only batches that passed the PCA screen can supply supervision.
+        supported = {k: m for k, m in groups.items() if (proposal.labels[m] >= 0).any()}
+        y, support, _ = initial_groups(local @ rotation.direction, supported, seed)
+        changed = (y >= 0) & (y != proposal.labels)
+        row.update(proposed_axis=proposal.axis, pca_support=proposal.support, support=support,
+                   info=proposal.score,
+                   otsu_start=rotation.start, otsu_end=rotation.end, otsu_cosine=rotation.cosine,
+                   otsu_reassigned=changed.sum())
+        if not enough_support(y, support, need):
+            row["status"] = "otsu_gmm_failed"
+            return
+        features, init, hvg, extras = _features(data, genes, x, ix, local, mask, rotation.direction)
+        del local
         logits, model = local_fit(
             features, b, y, init, eligible=eligible, device=device, seed=seed, return_model=True
         )
-        del features, u
+        del features
         child, _, _, votes = route(logits, b, y, seed=seed)
-        row.update(proposed_axis=proposal.axis, support=proposal.support, post_support=votes,
-                   low=(y == 0).sum(), high=(y == 1).sum())
+        row.update(post_support=votes, low=(y == 0).sum(), high=(y == 1).sum())
         if votes < need:
             row["status"] = "post_failed"
             return
@@ -126,7 +139,7 @@ def refine(a, roots, genes, x, output_dir, *, device="cpu", seed=2026):
         decisions.append(dict(node=name, n0=row["low"], n1=row["high"],
                               recall0=recalls[0], recall1=recalls[1], action=action))
         keep = action == "keep"
-        row.update(status="accepted" if keep else "pruned", info=proposal.score,
+        row.update(status="accepted" if keep else "pruned",
                    differences=((y >= 0) & (child != y)).sum(), n_pca=len(hvg),
                    n_features=init.shape[1])
         leaves = [name + ".0", name + ".1"]
@@ -141,6 +154,8 @@ def refine(a, roots, genes, x, output_dir, *, device="cpu", seed=2026):
                 genes=hvg + genes[extras].tolist(), leaves=leaves, hvg=hvg,
                 extras=torch.from_numpy(extras), mu=torch.from_numpy(proposal.mean),
                 sd=torch.from_numpy(proposal.sd),
+                pca_loading=torch.from_numpy(proposal.loading.copy()),
+                otsu_loading=torch.from_numpy(rotation.direction),
             )
             torch.save(checkpoint, out / (name + ".pt"))
         del model

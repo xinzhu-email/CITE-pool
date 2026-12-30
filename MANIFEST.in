@@ -1,4 +1,7 @@
 include README.md LICENSE constraints.txt
 recursive-include src/citepool *.py py.typed PROVENANCE.md
-prune data
+include data/README.md data/section1/intersection/expr1.h5ad
+include examples/two_batch.py experiments/README.md
+recursive-include experiments *.py
+recursive-include tests *.py
 prune outputs

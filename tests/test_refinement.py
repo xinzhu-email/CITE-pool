@@ -83,6 +83,13 @@ class RefinementTest(unittest.TestCase):
             ck = torch.load(Path(tmp) / "A.pt", map_location="cpu", weights_only=True)
             self.assertEqual(ck["leaves"], ["A.0", "A.1"])
             self.assertEqual(ck["genes"], genes.tolist())
+            row = pd.read_csv(Path(tmp) / "nodes.csv").iloc[0]
+            self.assertLess(row.otsu_end, row.otsu_start)
+            self.assertLess(row.otsu_cosine, 1.)
+            self.assertAlmostEqual(ck["otsu_loading"].norm().item(), 1.)
+            self.assertAlmostEqual(
+                ck["pca_loading"].dot(ck["otsu_loading"]).item(), row.otsu_cosine
+            )
             with np.load(Path(tmp) / "A.scores.npz") as scores:
                 np.testing.assert_array_equal(scores["ids"], a.obs_names)
                 np.testing.assert_array_equal(scores["leaves"], ck["leaves"])

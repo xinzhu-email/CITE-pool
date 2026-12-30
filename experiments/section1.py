@@ -16,11 +16,11 @@ from pathlib import Path
 import anndata as ad
 import numpy as np
 import pandas as pd
-from scipy import sparse
 from scipy.stats import pearsonr, spearmanr
 from sklearn.metrics import roc_auc_score
 
 import citepool as cp
+from citepool.identity._targets import _protein_clr
 
 TARGETS = {"CD19": "B", "CD4": "CD4", "CD8": "CD8", "CD56": "NK", "CD14": "cMono"}
 
@@ -65,16 +65,25 @@ def figure_2e(tree, subtype):
 
 
 def figure_2f(source, out):
-    """Hold out five antibodies from all three batches and score RNA pseudo-markers."""
+    """Hold out five antibodies from the full panel and score RNA pseudo-markers."""
     cells = ad.read_h5ad(source)
     antibody = cells.var["feature_types"].eq("Antibody Capture").to_numpy()
-    held_out = antibody & cells.var_names.isin(TARGETS)
-    if held_out.sum() != len(TARGETS) or set(cells.var_names[held_out]) != set(TARGETS):
+    if "protein_measurement_mask" not in cells.obsm:
+        raise ValueError("Figure 2f requires the full panel with protein_measurement_mask")
+    names, clr, measured, _ = _protein_clr(cells, fixed_clusters=True, from_clr=False)
+    held_out = names.isin(TARGETS)
+    if held_out.sum() != len(TARGETS):
         raise ValueError("Expected exactly one antibody column for each held-out marker")
 
-    # Retain all RNA genes, including those named after held-out antibodies.
-    training = cells[:, ~held_out].copy()
-    training.obs = training.obs[["batch"]].copy()
+    # Keep same-named RNA genes. AnnData variable slicing does not slice obsm.
+    keep = np.ones(cells.n_vars, dtype=bool)
+    keep[antibody] = ~held_out
+    training = ad.AnnData(
+        X=cells.X[:, keep],
+        obs=cells.obs[["batch"]].copy(),
+        var=cells.var.loc[keep].copy(),
+        obsm={"protein_measurement_mask": measured[:, ~held_out]},
+    )
     tree = cp.fit_identity(training, out, resolution=1.0)
     scores = tree.root_pseudomarkers.loc[cells.obs_names]
 
@@ -94,18 +103,15 @@ def figure_2f(source, out):
     )
     pseudo.to_csv(tree.path / "pseudo_markers.csv.gz", index_label="id")
 
-    # The complete 72-antibody panel is used only for evaluation.
-    x = cells.X[:, antibody]
-    log_adt = np.log1p((x.toarray() if sparse.issparse(x) else x).astype(float))
-    clr = pd.DataFrame(
-        log_adt - log_adt.mean(axis=1, keepdims=True),
-        index=cells.obs_names,
-        columns=cells.var_names[antibody],
-    )
+    # The original full-panel CLR values are used only for evaluation.
     rows = []
     for marker, group in TARGETS.items():
-        y = broad.eq(group)
-        p, a = pseudo[marker], clr[marker]
+        col = names.get_loc(marker)
+        use = measured[:, col]
+        y = broad[use].eq(group)
+        if y.nunique() < 2:
+            raise ValueError(f"{marker} needs measured cells in both evaluation groups")
+        p, a = pseudo.loc[use, marker], clr[use, col]
         rows.append(
             [
                 marker,
@@ -135,12 +141,18 @@ if __name__ == "__main__":
     parser = ArgumentParser()
     single = parser.add_mutually_exclusive_group()
     single.add_argument(
+        "--figure-2d-only", action="store_true", help="Fit the 7-batch full-panel marker model"
+    )
+    single.add_argument(
         "--figure-2e-only", action="store_true", help="Fit only the 7-batch RNA pseudo-markers"
     )
     single.add_argument(
         "--figure-2f-only", action="store_true", help="Run just the masked experiment"
     )
     args = parser.parse_args()
+    if args.figure_2d_only:
+        cp.fit_identity(data / "full_panel/expr3.h5ad", out / "figure_2d", resolution=1.5)
+        raise SystemExit(0)
     if args.figure_2e_only:
         cells = ad.read_h5ad(data / "intersection/expr3.h5ad")
         subtype = cells.obs.pop("subtype")
@@ -148,7 +160,7 @@ if __name__ == "__main__":
         figure_2e(tree, subtype)
         raise SystemExit(0)
     if args.figure_2f_only:
-        figure_2f(data / "intersection/expr2.h5ad", out / "masked")
+        figure_2f(data / "full_panel/expr2.h5ad", out / "masked")
         raise SystemExit(0)
 
     cases = list(product(("intersection", "full_panel"), ("expr1", "expr2", "expr3")))
@@ -170,4 +182,4 @@ if __name__ == "__main__":
             else:
                 cp.fit(source, dest, resolution=resolution)
 
-    figure_2f(data / "intersection/expr2.h5ad", out / "masked")
+    figure_2f(data / "full_panel/expr2.h5ad", out / "masked")
