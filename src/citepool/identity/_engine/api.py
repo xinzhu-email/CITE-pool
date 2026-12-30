@@ -7,13 +7,12 @@ from :mod:`citepool.identity._engine`; no sibling source checkout or
 
 from __future__ import annotations
 
-import argparse
 import hashlib
 from pathlib import Path
 
 import pandas as pd
 
-from ...config import CytoFuseConfig
+from ...config import ProteinIdentityConfig
 from . import CYTOFUSE_ENGINE_VERSION
 from .integrated_tree import build_integrated_hierarchy
 
@@ -34,7 +33,7 @@ def _source_fingerprints() -> dict[str, str]:
     }
 
 
-def run_cytofuse(config: CytoFuseConfig) -> dict[str, object]:
+def run_cytofuse(config: ProteinIdentityConfig) -> dict[str, object]:
     """Run current CytoFuse and construct the atlas-first CITEpool hierarchy."""
 
     from .runner import main as bundled_main
@@ -87,7 +86,7 @@ def run_cytofuse(config: CytoFuseConfig) -> dict[str, object]:
     config_path = Path(config.output_dir) / "run_config.json"
     summary_path = Path(config.output_dir) / "run_summary.json"
     summary = {
-        "cytofuse_implementation": "citepool_baseline_bundled_cytofuse",
+        "cytofuse_implementation": "citepool",
         "cytofuse_engine_version": CYTOFUSE_ENGINE_VERSION,
         "cytofuse_source_sha256": _source_fingerprints(),
         "input": str(Path(config.input_h5ad).resolve()),
@@ -113,43 +112,3 @@ def run_cytofuse(config: CytoFuseConfig) -> dict[str, object]:
         encoding="utf-8",
     )
     return summary
-
-
-def main() -> None:
-    """CLI for ``python -m citepool_baseline cytofuse``.
-
-    This invokes the same bundled implementation as the Python API.
-    """
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--input", type=Path, required=True)
-    parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--batch-key", default="batch")
-    parser.add_argument("--normalization", choices=("clr", "none"), default="clr")
-    parser.add_argument("--initial-resolution", type=float, default=1.0)
-    parser.add_argument("--seed", type=int, default=0)
-    parser.add_argument(
-        "--primary-readout", choices=("taxonomy", "atlas"), default="taxonomy"
-    )
-    parser.add_argument("--device", choices=("auto", "cpu", "cuda"), default="auto")
-    parser.add_argument("--force-fit", action="store_true")
-    parser.add_argument(
-        "--cytofuse-arg", action="append", default=[],
-        help="Append one bundled CytoFuse CLI token; repeat for each token.",
-    )
-    args = parser.parse_args()
-    summary = run_cytofuse(CytoFuseConfig(
-        input_h5ad=args.input,
-        output_dir=args.output,
-        batch_key=args.batch_key,
-        normalization=args.normalization,
-        initial_resolution=args.initial_resolution,
-        seed=args.seed,
-        device=args.device,
-        force_fit=args.force_fit,
-        primary_readout=args.primary_readout,
-        extra_args=tuple(args.cytofuse_arg),
-    ))
-    print(__import__("json").dumps(summary, indent=2, ensure_ascii=False))
-
-
-__all__ = ["run_cytofuse", "main", "build_integrated_hierarchy"]

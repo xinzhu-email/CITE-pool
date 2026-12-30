@@ -1,35 +1,16 @@
-# Reproduce the CITEpool experiments
+# Main experiments
 
-Use the commands below from the project root after installing [requirements.txt](../requirements.txt). For a short first run, use the two-batch example included in both distributions.
+> **Large data files.** Each script lists its source links at the top. Download only the studies you need and allow extra disk space for preprocessing and model outputs. The scripts do not download data.
 
-```bash
-python experiments/section1/run.py --case intersection/expr1
-```
+Run each script from the repository root once its [inputs](../data/README.md) are in place. Each writes to its own directory under `outputs/`. For the bundled dataset alone run `python examples/two_batch.py`.
 
-Expect 19,083 cells, 9 predicted identities, AMI 0.8090 and ARI 0.7704. Open `outputs/section1/intersection/expr1/metrics.csv` to see the result. The reference scores for all 11 datasets are in [results/metrics.csv](../results/metrics.csv).
+| Command | Model runs |
+| --- | --- |
+| [`python experiments/section1.py`](section1.py) | Two protein panels × three batch sets × four resolutions. The separate 3-batch refit withholds five antibodies and exports class probabilities. |
+| [`python experiments/section2.py`](section2.py) | Fit one reference using the r=2 protein tree. Transfer to H00054, N00023 and S2P2. Compare five adaptation modes and fit joint models for wb90 with seeds 2026–2028. |
+| [`python experiments/section3.py`](section3.py) | Integrate RNA from 26 donors with protein supervision from CID3838. |
+| [`python experiments/section4.py`](section4.py) | Run an RNA-only reference diagnostic. Fit a separate ten-protein reference, transfer to spatial RNA and train the joint decoder. |
 
-## Run a section
+In Section 2, `zero` freezes the shared classifier, `b` learns an intercept adjustment and `wb` adjusts both weights and intercept. The suffix is the minimum posterior in percent. The root pair comes from the supplied reference tree. Section 4 adapts retained sibling pairs. Both transfer experiments use measured reference proteins only.
 
-The complete archive includes all inputs. If you start with the GitHub clone, copy the archive's `data/section1` through `data/section4` into the matching [data directory](../data/README.md) for the other runs. No paths in the scripts need editing.
-
-| Section | Training script and command | Input under `data/` | Fits |
-|---|---|---|---:|
-| 1 · Panel benchmark | [`python experiments/section1/run.py`](section1/run.py) | `section1/{intersection,full_panel}/expr{1,2,3}.h5ad` | 6 |
-| 2 · Joint learning | [`python experiments/section2/run.py`](section2/run.py) | `section2/{healthy,patient,s2p2}/` | 3 |
-| 3 · Breast cancer | [`python experiments/section3/run.py`](section3/run.py) | `section3/` | 1 |
-| 4 · Spatial transfer | [`python experiments/section4/run.py`](section4/run.py) | `section4/` | 1 |
-
-Section 1 uses the full workflow at resolution 1.0 with protein seed 0. Only the full mosaic panel needs a measurement mask. Sections 2–4 call the representation API with `rna.h5ad`, `protein.h5ad` and `taxonomy/` from the prepared data. All runs use the package training defaults with seed 2026. The data definitions describe which observations are held out.
-
-## Run all 11 fits
-
-```bash
-python experiments/run_all.py --check
-python experiments/run_all.py
-```
-
-The first command checks the files and required Python modules without training. The second trains each model in a separate process, scores it, then generates the combined table and figures. To run one query, use `python experiments/section2/run.py --case healthy`.
-
-Training artifacts and resolved settings go to `runs/<case>/`. Scores and predictions go to `outputs/<case>/`. Existing case folders are protected. If you already ran the short example, use `python experiments/run_all.py --run-root full/runs --output-root full/outputs` for the full run.
-
-Compare the new `metrics.csv` with the supplied table using the `case` column. The individual case folders include per-protein metrics. Section 1 also reports scIB scores and Section 4 reports per-protein spatial agreement. Small numerical differences can occur across GPUs and software builds.
+The default identity seed is 2026 and the initial protein clustering seed is 0. The representation stage uses up to 100 scVI epochs and 50 scANVI epochs with early stopping. Section 2 runs local RNA refinement on CPU to match the original random sampling order. Scripts stop after model and prediction export.

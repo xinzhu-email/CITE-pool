@@ -239,7 +239,7 @@ def build_integrated_hierarchy(cytofuse_run: Path) -> dict[str, object]:
                 "parent": SYNTHETIC_ROOT,
                 "child": root,
                 "relation": "synthetic_root",
-                "source": "citepool_baseline",
+                "source": "citepool",
             })
         included_nodes.add(SYNTHETIC_ROOT)
         roots = [SYNTHETIC_ROOT]

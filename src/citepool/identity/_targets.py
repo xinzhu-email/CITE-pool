@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import argparse
 import json
-import shutil
 from pathlib import Path
 
 import anndata as ad
@@ -12,8 +10,7 @@ import numpy as np
 import pandas as pd
 
 from .. import __version__
-from ..config import TargetPreparationConfig
-from .._utils.preprocessing import dense
+from .._counts import dense
 
 
 def _finite_median(values: np.ndarray) -> np.ndarray:
@@ -23,103 +20,119 @@ def _finite_median(values: np.ndarray) -> np.ndarray:
     return np.ma.median(np.ma.masked_invalid(values), axis=0).filled(np.nan)
 
 
-def prepare_translated_protein_targets(
-    config: TargetPreparationConfig,
+def prepare_fixed_protein_targets(
+    data: ad.AnnData, cells: pd.DataFrame, output_dir: Path,
+    *, from_clr: bool = False,
 ) -> dict[str, object]:
-    """Create translated protein targets and a copied immutable taxonomy.
+    """Translate measured ADTs by fixed cluster and batch, keeping RNA-only rows.
 
-    Translation is additive and is estimated independently for every
-    supervision-node, batch, and protein. Within-group scale is not changed.
-    Nodes observed in only one batch use the median shift learned from
-    replicated nodes in the same batch.
+    For precomputed protein inputs, use only the original CLR and measurement
+    mask. The previous translation in X may depend on unrelated annotations.
     """
-
-    config.output_dir.mkdir(parents=True, exist_ok=True)
-    source_tables = config.cytofuse_run / "tables"
-    target_tables = config.output_dir / "taxonomy/tables"
-    if target_tables.exists():
-        shutil.rmtree(target_tables)
-    shutil.copytree(source_tables, target_tables)
-
-    data = ad.read_h5ad(config.rna_h5ad)
-    data.obs_names = data.obs_names.astype(str)
-    cells = pd.read_csv(target_tables / "cell_taxonomy_assignments.csv")
-    cells["cell_barcode"] = cells.cell_barcode.astype(str)
-    cells = cells.set_index("cell_barcode").reindex(data.obs_names)
-    cells.index.name = "cell_barcode"
-    if cells.batch.isna().any():
-        raise ValueError("taxonomy does not cover all input cells")
-    if "assigned_taxonomy_node_id" not in cells:
-        cells["assigned_taxonomy_node_id"] = cells["aligned_leaf_id"]
-    if "assigned_node_kind" not in cells:
-        cells["assigned_node_kind"] = "leaf"
-    cells.reset_index().to_csv(
-        target_tables / "cell_taxonomy_assignments.csv", index=False
+    if (not cells.index.is_unique or not data.obs_names.is_unique
+            or not data.obs_names.isin(cells.index).all()):
+        raise ValueError("Protein cell IDs must be unique and belong to the RNA input")
+    if cells[["batch", "fixed_cluster"]].isna().any().any():
+        raise ValueError("every cell needs a batch and a fixed cluster")
+    output_dir.mkdir(parents=True, exist_ok=True)
+    return _write_translated_targets(
+        data, cells, output_dir, group_key="fixed_cluster",
+        all_proteins=True, marker_source="original_clr" if from_clr else "input_antibody_features",
+        reference_markers=pd.Index([], dtype=str), marker_reference=None,
+        fixed_clusters=True, from_clr=from_clr,
     )
 
-    marker_reference = (
-        ad.read_h5ad(config.marker_reference_h5ad)
-        if config.marker_reference_h5ad is not None else None
-    )
-    if marker_reference is not None:
-        reference_markers = pd.Index(marker_reference.var_names.astype(str))
-        marker_source = str(config.marker_reference_h5ad)
+
+def _protein_clr(
+    data: ad.AnnData, *, fixed_clusters: bool, from_clr: bool,
+) -> tuple[pd.Index, np.ndarray, np.ndarray, str | None]:
+    if from_clr:
+        protein_names = data.var_names.astype(str)
+        values = dense(data.layers["original_clr"])
+        measurement_key = "normalized_mask"
+        mask = data.layers[measurement_key]
     else:
-        states = pd.read_csv(source_tables / "taxonomy_states.csv")
-        leaf_states = states.loc[
-            states["tree_node_id"].astype(str).str.startswith("ALIGNED_")
-        ]
-        positive = leaf_states.loc[
-            leaf_states["state"].astype(str).eq("+"), "marker"
-        ].astype(str)
-        if positive.empty:
-            positive = leaf_states.loc[
-                leaf_states["state"].astype(str).isin(["+", "-"]), "marker"
-            ].astype(str)
-        reference_markers = pd.Index(sorted(positive.unique()))
-        if reference_markers.empty:
-            raise ValueError("CytoFuse taxonomy has no informative marker calls")
-        marker_source = str(source_tables / "taxonomy_states.csv")
-    feature = data.var["feature_types"].astype(str).eq("Antibody Capture").to_numpy()
-    protein_names = pd.Index(
-        data.var.loc[feature, "feature_name"].astype(str)
-        if "feature_name" in data.var
-        else data.var_names[feature].astype(str)
-    )
+        feature = data.var["feature_types"].astype(str).eq("Antibody Capture").to_numpy()
+        protein_names = pd.Index(
+            data.var.loc[feature, "feature_name"].astype(str)
+            if "feature_name" in data.var
+            else data.var_names[feature].astype(str)
+        )
+        values = dense(data.X[:, feature])
+        measurement_key = "protein_measurement_mask"
+        mask = data.obsm.get(measurement_key)
+        if mask is not None and mask.shape == data.shape:
+            mask = mask.iloc[:, feature] if isinstance(mask, pd.DataFrame) else mask[:, feature]
     if protein_names.duplicated().any():
         raise ValueError("protein feature names are duplicated")
-    selected_names = protein_names if config.all_proteins else reference_markers
+    if mask is None:
+        measurement_key = None
+        observed = np.ones(values.shape, dtype=bool)
+    else:
+        if mask.shape != values.shape:
+            raise ValueError(f"{measurement_key} must align with proteins or all variables")
+        mask = dense(mask)
+        if fixed_clusters and not np.isin(mask, [0, 1]).all():
+            raise ValueError(f"{measurement_key} must contain only boolean/0/1 values")
+        observed = mask.astype(bool)
+        if not fixed_clusters and not observed.any(axis=1).all():
+            raise ValueError("every cell must have at least one measured protein")
+    if fixed_clusters:
+        if not observed.any():
+            raise ValueError("at least one measured antibody target is required")
+        values = np.where(observed, values, 0)
+        if from_clr:
+            clr = values.astype(np.float32)
+            if not np.isfinite(clr).all():
+                raise ValueError("observed original_clr values must be finite")
+            return protein_names, clr, observed, measurement_key
+        from .._counts import _validate_counts
+
+        _validate_counts(values, "Observed protein matrix")
+    log_value = np.log1p(values.astype(np.float32))
+    if observed.all():
+        all_protein_clr = log_value - log_value.mean(axis=1, keepdims=True)
+    else:
+        n_observed = observed.sum(axis=1, keepdims=True)
+        center = np.where(observed, log_value, 0).sum(axis=1, keepdims=True) / np.maximum(n_observed, 1)
+        all_protein_clr = np.where(observed, log_value - center, 0).astype(np.float32)
+    return protein_names, all_protein_clr, observed, measurement_key
+
+
+def _write_translated_targets(
+    data: ad.AnnData, cells: pd.DataFrame, output_dir: Path, *,
+    group_key: str, all_proteins: bool, marker_source: str,
+    reference_markers: pd.Index, marker_reference: ad.AnnData | None,
+    fixed_clusters: bool, from_clr: bool = False,
+) -> dict[str, object]:
+    protein_names, all_protein_clr, observed, measurement_key = _protein_clr(
+        data, fixed_clusters=fixed_clusters, from_clr=from_clr,
+    )
+    selected_names = protein_names if all_proteins else reference_markers
     selected_columns = protein_names.get_indexer(selected_names)
     if np.any(selected_columns < 0):
         missing = selected_names[selected_columns < 0].tolist()
         raise KeyError(f"proteins absent from raw data: {missing}")
-
-    counts = dense(data.X[:, feature]).astype(np.float32)
-    observed = np.ones(counts.shape, dtype=bool)
-    measurement_key = "protein_measurement_mask"
-    if measurement_key in data.obsm:
-        observed = dense(data.obsm[measurement_key]).astype(bool)
-        if observed.shape == data.shape:
-            observed = observed[:, feature]
-        if observed.shape != counts.shape:
-            raise ValueError("protein_measurement_mask must align with proteins or all variables")
-        if not observed.any(axis=1).all():
-            raise ValueError("every cell must have at least one measured protein")
-    log_value = np.log1p(counts)
-    if observed.all():
-        all_protein_clr = log_value - log_value.mean(axis=1, keepdims=True)
-    else:
-        center = np.where(observed, log_value, 0).sum(axis=1, keepdims=True) / observed.sum(axis=1, keepdims=True)
-        all_protein_clr = np.where(observed, log_value - center, 0).astype(np.float32)
     selected_observed = observed[:, selected_columns]
     original = all_protein_clr[:, selected_columns].copy()
+    if fixed_clusters and not cells.index.equals(data.obs_names):
+        # Reference-only ADT files may be shuffled and omit all query rows.
+        rows = cells.index.get_indexer(data.obs_names)
+        shape = (len(cells), len(selected_names))
+        aligned = np.zeros(shape, dtype=np.float32)
+        aligned_mask = np.zeros(shape, dtype=bool)
+        aligned[rows] = original
+        aligned_mask[rows] = selected_observed
+        original, selected_observed = aligned, aligned_mask
     shifted = original.copy()
-    groups = cells[config.group_key].astype(str).to_numpy()
+    groups = cells[group_key].astype(str).to_numpy()
     batches = cells.batch.astype(str).to_numpy()
+    # RNA-only rows must not turn a single-batch cluster into a replicated one.
+    measured = selected_observed.any(axis=1) if fixed_clusters else np.ones(data.n_obs, dtype=bool)
     direct_shift: dict[tuple[str, str], np.ndarray] = {}
     group_batch_counts: list[dict[str, object]] = []
     for group in sorted(pd.unique(groups)):
-        use_group = groups == group
+        use_group = (groups == group) & measured
         present = sorted(pd.unique(batches[use_group]))
         centers = {
             batch: _finite_median(np.where(selected_observed[use_group & (batches == batch)], original[use_group & (batches == batch)], np.nan))
@@ -152,7 +165,7 @@ def prepare_translated_protein_targets(
 
     center_rows: list[dict[str, object]] = []
     for group in sorted(pd.unique(groups)):
-        use_group = groups == group
+        use_group = (groups == group) & measured
         present = sorted(pd.unique(batches[use_group]))
         replicated = len(present) >= 2
         for batch in present:
@@ -174,7 +187,7 @@ def prepare_translated_protein_targets(
                     "center_after": float(after[protein_index]),
                 })
 
-    obs = data.obs.copy()
+    obs = cells[["batch", "fixed_cluster"]].copy() if fixed_clusters else data.obs.copy()
     obs["supervision_node"] = groups
     target_data = ad.AnnData(
         X=shifted.astype(np.float32),
@@ -185,39 +198,39 @@ def prepare_translated_protein_targets(
     target_data.layers["normalized_mask"] = selected_observed
     for layer in ("assigned_peak_state", "state_supervision_mask"):
         if (
-            not config.all_proteins
+            not all_proteins
             and marker_reference is not None
             and layer in marker_reference.layers
         ):
             target_data.layers[layer] = np.asarray(marker_reference.layers[layer])
     target_data.uns["normalization"] = {
         "method": "all_protein_clr_then_supervision_node_batch_translation",
-        "group_key": config.group_key,
+        "group_key": group_key,
         "within_group_scale_changed": False,
         "single_batch_node_policy": "replicated-node-derived batch fallback",
         "marker_source": marker_source,
-        "feature_scope": "all_proteins" if config.all_proteins else "marker_subset",
+        "feature_scope": "all_proteins" if all_proteins else "marker_subset",
         "direction_marker_names": reference_markers.tolist(),
-        "citepool_baseline_version": __version__,
-        "measurement_mask_key": measurement_key if measurement_key in data.obsm else None,
-        "clr_center_scope": "observed_proteins",
+        "citepool_version": __version__,
+        "measurement_mask_key": measurement_key,
+        "clr_center_scope": "precomputed" if from_clr else "observed_proteins",
     }
-    target_path = config.output_dir / "cluster_translated_marker_targets.h5ad"
+    target_path = output_dir / "cluster_translated_marker_targets.h5ad"
     target_data.write_h5ad(target_path, compression="gzip")
     pd.DataFrame(center_rows).to_csv(
-        config.output_dir / "translation_centers.csv", index=False
+        output_dir / "translation_centers.csv", index=False
     )
     group_batch = pd.DataFrame(group_batch_counts)
-    group_batch.to_csv(config.output_dir / "node_batch_counts.csv", index=False)
+    group_batch.to_csv(output_dir / "node_batch_counts.csv", index=False)
     summary = {
-        "citepool_baseline_version": __version__,
-        "n_cells": int(data.n_obs),
+        "citepool_version": __version__,
+        "n_cells": int(target_data.n_obs),
         "n_batches": int(pd.unique(batches).size),
         "n_proteins": int(len(selected_names)),
         "n_direction_markers": int(len(reference_markers)),
-        "feature_scope": "all_proteins" if config.all_proteins else "marker_subset",
+        "feature_scope": "all_proteins" if all_proteins else "marker_subset",
         "n_supervision_nodes": int(pd.unique(groups).size),
-        "n_internal_node_cells": int(
+        "n_internal_node_cells": 0 if fixed_clusters else int(
             cells.assigned_node_kind.astype(str).eq("internal").sum()
         ),
         "n_single_batch_node_cells": int(group_batch.loc[
@@ -225,46 +238,13 @@ def prepare_translated_protein_targets(
         ].sum()),
         "decoder_pairs": int(np.prod(target_data.shape)),
         "target": str(target_path),
-        "taxonomy": str(config.output_dir / "taxonomy"),
     }
-    (config.output_dir / "preparation_summary.json").write_text(
+    if fixed_clusters:
+        summary["n_supervised_cells"] = int(measured.sum())
+        summary["n_measured_pairs"] = int(selected_observed.sum())
+    else:
+        summary["taxonomy"] = str(output_dir / "taxonomy")
+    (output_dir / "preparation_summary.json").write_text(
         json.dumps(summary, indent=2) + "\n"
     )
     return summary
-
-
-def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--rna-h5ad", type=Path, required=True)
-    parser.add_argument("--cytofuse-run", type=Path, required=True)
-    parser.add_argument(
-        "--marker-reference-h5ad", type=Path, default=None,
-        help=(
-            "Optional frozen marker template. Without it, use markers with a "
-            "positive call in the uncut CytoFuse aligned-leaf state table."
-        ),
-    )
-    parser.add_argument("--output-dir", type=Path, required=True)
-    parser.add_argument("--group-key", default="assigned_taxonomy_node_id")
-    parser.add_argument(
-        "--all-proteins", action=argparse.BooleanOptionalAction, default=True,
-        help="Translate every antibody feature instead of only reference markers.",
-    )
-    return parser
-
-
-def main() -> None:
-    args = build_parser().parse_args()
-    summary = prepare_translated_protein_targets(TargetPreparationConfig(
-        rna_h5ad=args.rna_h5ad,
-        cytofuse_run=args.cytofuse_run,
-        marker_reference_h5ad=args.marker_reference_h5ad,
-        output_dir=args.output_dir,
-        group_key=args.group_key,
-        all_proteins=args.all_proteins,
-    ))
-    print(json.dumps(summary, indent=2))
-
-
-if __name__ == "__main__":
-    main()

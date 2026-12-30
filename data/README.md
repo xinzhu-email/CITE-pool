@@ -1,41 +1,29 @@
-# Model inputs and evaluation data
+# Data
 
-## GitHub example
+The [two-batch example](section1/intersection/expr1.h5ad) is ready to run. It contains 19,083 PBMCs from HD-4 and P8, with 31,746 genes and 72 shared antibody-derived tags (ADTs). No additional download is needed for the example.
 
-This checkout includes [section1/intersection/expr1.h5ad](section1/intersection/expr1.h5ad). The other inputs are in the full reproducibility archive. Copy the four prepared section directories from that archive into this directory to run all experiments in the checkout. See the [experiment guide](../experiments/README.md).
+> **Large data files.** The bundled H5AD is about 82 MiB. The prepared inputs for all four sections occupy about 1.50 GiB in total, including the example. The sizes below refer to the prepared files on disk. Original study downloads may be much larger. Check file sizes at the source and allow extra space for extraction, intermediate files and trained models.
 
-The model entry point resolves all files relative to this bundle. Cell order is preserved within each dataset. The feature matrix in each RNA file contains counts. Each prepared training set for sections 2–4 includes `rna.h5ad`, `protein.h5ad` and `taxonomy/tables/`. The taxonomy consists of an assignment table keyed by cell barcode and a parent–child edge table. The protein matrix has the same row order as RNA. A false entry in `layers["normalized_mask"]` excludes a cell–protein pair from the reconstruction loss.
+## Source datasets
 
-## 1. Panel benchmarks
+The [experiment scripts](../experiments/README.md) read local files and never download data. The links below point to the original studies. Reproducing the full experiments requires preparing the cell subsets, feature order, protein masks and reference assignments listed below.
 
-| Input | Batches | Cells | Intersection proteins | Full panel proteins |
-| --- | ---: | ---: | ---: | ---: |
-| expr1 | 2 | 19,083 | 72 | 247 |
-| expr2 | 3 | 28,996 | 72 | 292 |
-| expr3 | 7 | 65,054 | 72 | 292 |
+| Section | Prepared size | Study data and purpose |
+| --- | ---: | --- |
+| 1. PBMC integration | 918 MiB | [COMBAT](https://doi.org/10.5281/zenodo.6120249) ([EGA record](https://ega-archive.org/studies/EGAS00001005493)) for `E1__HV` and `s1p1`–`s1p3`, [Keenan, GSE210065](https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE210065) for `E2__HD-4` and `s2p2`, and [Hao, GSE164378](https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE164378) for `E3__P8` and `s3p1`–`s3p3`. Both panels and the five-antibody masking experiment use these sources. |
+| 2. Reference transfer | 174 MiB | [COMBAT](https://doi.org/10.5281/zenodo.6120249) ([EGA record](https://ega-archive.org/studies/EGAS00001005493)) provides the reference (H00053 and H00058) and two queries (H00054 and N00023). [Keenan, GSE210065](https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE210065) provides the external query (s2p2). Measured query proteins and external annotations are reserved for evaluation. |
+| 3. Breast cancer | 233 MiB | [Wu tumor atlas, GSE176078](https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE176078) provides RNA for 26 tumors. [GSE199219](https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE199219) provides the [CID3838 antibody counts, GSM5966799](https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSM5966799) for 2,223 matching cells. |
+| 4. Spatial transfer | 213 MiB | [GSE250490](https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE250490) provides the colonic CITE-seq reference. In [SPATCH](https://spatch.pku-genomics.org/#/download), select COAD and Xenium Prime 5K. The transcriptome supplies query RNA. The adjacent-section 16-plex CODEX proteome is used only for regional evaluation. |
 
-Each file contains RNA and ADT counts identified by `var["feature_types"]`. A gene and its antibody can share a symbol, so AnnData may warn about duplicate variable names. Keep these symbols unchanged. CITEpool distinguishes the two modalities using their feature types. The full panel uses `obsm["protein_measurement_mask"]` for observed ADTs. `obs["batch"]` supplies batches and `obs["subtype"]` supplies the evaluation labels. The predicted partition comes from the final model following RNA refinement. scIB uses the refined latent embedding and a PCA baseline computed from the same selected genes.
+## Prepared file layout
 
-The scIB kBET component follows the library's eligibility rules. It skips annotations represented in only one batch or by fewer than ten cells. These labels are B.INT, CD4.TEM and CD4.TREG in expr1 and CD4.TEM in expr2 for both panels. All cells remain in the model and in the AMI and ARI calculations.
+Use paths relative to this directory. Braces indicate alternatives.
 
-## 2. Joint reference–query learning
-
-Each case has the same 18,399 reference cells from H00053 and H00058. The query contributes RNA only. The supplied RNA matrices contain 3,000 previously selected genes per case. The fixed reference identities come from the prepared reference taxonomy. Each query cell has an unlabeled assignment and an all-false protein mask.
-
-| Case | Query | Query cells |
-| --- | --- | ---: |
-| healthy | H00054 | 10,428 |
-| patient | N00023 | 16,402 |
-| s2p2 | s2p2 | 11,366 |
-
-Reference targets are log1p ADT counts centered over the 72 proteins within each cell. The separate `evaluation.h5ad` contains measured CLR values and the annotation set used in the joint-query benchmark. Scoring assigns each predicted leaf the most frequent reference label and measures accuracy on queries. Protein retention is 100 times the mean query Pearson correlation divided by the mean reference correlation from the same fit. All three models use query RNA during training.
-
-## 3. Breast cancer cohort
-
-The clinical input includes 64,490 cells from 26 tumors in GSE176078. The supplied refined taxonomy has 15 terminal identities. Protein supervision covers 2,223 cells and 118 proteins. The identity benchmark uses `celltype_minor`. The constant CD45 target is recorded in the protein table and excluded from averages for metrics that are undefined at zero variance.
-
-## 4. Spatial transfer
-
-The data combine one copy of each of the 12,529 reference cells from GSE250490 with the prepared 146,971-cell Xenium query on 5,001 matched genes. The reference prefix `refcopy00::` preserves the original barcode format. The query cohort was defined upstream by removing non-CD8T cells in Leiden cluster 4 and non-CD4T cells in cluster 0 at resolution 1. The existing RNA hierarchy provides terminal labels for 12,031 reference cells. The remaining 498 have protein measurements only as supervision. Query cells have no protein targets or identity supervision. The ten reference protein targets have equal weights.
-
-Identity scores compare predicted leaves to `query_annotations.csv.gz` across all 146,971 query cells. The regional CODEX comparison uses `evaluation/spatial_maps.npz` with a fixed common-tissue mask. It covers 145,651 Xenium cells and 124,982 CODEX cells after excluding epithelial cells and mregDCs. The six proteins are evaluated on adjacent sections at five smoothing scales with a permutation baseline and a CODEX split-half reference. See [spatial_score.py](../experiments/_shared/spatial_score.py) for the exact calculation.
+| Input | Required contents |
+| --- | --- |
+| `section1/{intersection,full_panel}/expr{1,2,3}.h5ad` | Combined counts for 2, 3 and 7 batches. The full panel includes the protein measurement mask. |
+| `section2/reference.h5ad` | Full RNA and 72 antibody counts for 18,399 reference cells. |
+| `section2/healthy/taxonomy/tables/` | The r=2 protein tree with `cell_taxonomy_assignments.csv` and `taxonomy_edges.csv`. |
+| `section2/healthy/reference_plus_H00054_query_rna.h5ad`, `section2/patient/reference_plus_N00023_query_rna.h5ad`, `section2/s2p2/reference_plus_s2p2_query_rna.h5ad` | Each contains reference and query RNA on the same 3,000 genes. Match the reference using cell IDs. |
+| `section3/rna.h5ad`, `section3/cid3838.h5ad` | RNA for 64,490 cells and raw antibody counts for 2,223 matching cells. Set the ADT batch to CID3838. |
+| `section4/input/rna_refrep_plus_r1clean_query.h5ad`, `section4/input/protein_refrep_rawclr_r1clean_query_masked.h5ad` | 12,529 unique reference cells and 146,971 spatial queries. The joint fit uses 12 copies of each reference cell, giving 297,319 rows. Preserve the cell IDs, `is_reference` flag and `original_clr` and `normalized_mask` layers. |

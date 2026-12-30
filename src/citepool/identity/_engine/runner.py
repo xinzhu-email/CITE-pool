@@ -1045,15 +1045,16 @@ def main(argv: Sequence[str] | None = None) -> None:
     args = parse_args(argv)
     args.output.mkdir(parents=True, exist_ok=True)
     log_path = args.output / "run.log"
-    logging.basicConfig(
-        level=logging.INFO,
-        format="%(asctime)s | %(levelname)s | %(message)s",
-        handlers=[logging.FileHandler(log_path), logging.StreamHandler(sys.stdout)],
-    )
+    # Each call owns its log file. Leave application logging untouched.
+    logger = logging.Logger(__name__, level=logging.INFO)
+    formatter = logging.Formatter("%(asctime)s | %(levelname)s | %(message)s")
+    for handler in (logging.FileHandler(log_path), logging.StreamHandler(sys.stdout)):
+        handler.setFormatter(formatter)
+        logger.addHandler(handler)
     model_dir = args.output / "batch_models"
     model_dir.mkdir(parents=True, exist_ok=True)
     input_h5ad = materialize_input(args.input, args.output / "cache")
-    logging.info("Reading %s", input_h5ad)
+    logger.info("Reading %s", input_h5ad)
     # Materialize once before simultaneous batch-row and protein-feature
     # subsetting.  h5py permits only one fancy index on a backed dataset; the
     # CytoFuse workflow legitimately needs both.  Inputs here are routinely
@@ -1063,7 +1064,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         raise KeyError(f"missing batch column: {args.batch_key}")
     args.batches = resolve_batches(adata.obs[args.batch_key], args.batches)
     batch_file_ids = make_batch_file_ids(args.batches)
-    logging.info(
+    logger.info(
         "Using %d batches from %s: %s",
         len(args.batches),
         args.batch_key,
@@ -1081,7 +1082,7 @@ def main(argv: Sequence[str] | None = None) -> None:
             np.isclose(value, 1.0)
             for value in args.marker_batch_prevalence.values()
         )
-        logging.info(
+        logger.info(
             "Mosaic marker support: %d shared across all selected batches, "
             "%d panel-specific",
             int(n_shared),
@@ -1123,11 +1124,11 @@ def main(argv: Sequence[str] | None = None) -> None:
                 fingerprint,
             )
         ):
-            logging.info("Reusing completed model for %s", batch)
+            logger.info("Reusing completed model for %s", batch)
             continue
         started = time.monotonic()
         n_cells = int((adata.obs[args.batch_key].astype(str) == batch).sum())
-        logging.info("Fitting %s (%d cells)", batch, n_cells)
+        logger.info("Fitting %s (%d cells)", batch, n_cells)
         fit_one_batch(
             adata,
             batch,
@@ -1140,7 +1141,7 @@ def main(argv: Sequence[str] | None = None) -> None:
             batch_file_id,
             fingerprint,
         )
-        logging.info("Finished %s in %.1f min", batch, (time.monotonic() - started) / 60)
+        logger.info("Finished %s in %.1f min", batch, (time.monotonic() - started) / 60)
 
     thresholds = StateThresholds(
         min_marker_weight=args.min_marker_weight,
@@ -1270,13 +1271,13 @@ def main(argv: Sequence[str] | None = None) -> None:
         cell_assignments,
     )
     adata.file.close()
-    logging.info(
+    logger.info(
         "Complete: %d local clusters -> %d aligned configurations -> %d roots",
         state_table["local_node_id"].nunique(),
         alignment["membership"]["aligned_node_id"].nunique(),
         len(taxonomy["forest"]["roots"]),
     )
-    logging.info("Outputs: %s", args.output / "tables")
+    logger.info("Outputs: %s", args.output / "tables")
 
 
 if __name__ == "__main__":

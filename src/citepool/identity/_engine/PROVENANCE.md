@@ -1,28 +1,4 @@
-# Internal protein identity engine provenance
-
-On 2026-09-18 the engine implementation moved to `identity/_engine/`.
-The compatibility imports live in `src/citepool_baseline/__init__.py`.
-The historical source mappings below describe the original copy.
-
-The original CytoFuse source tree was imported on 2026-09-08.
-
-- `forcitepool/run.py` → `cytofuse/runner.py`
-- `forcitepool/tree.py` → `cytofuse/tree.py`
-- `cytofuse/methods/*.py` → `cytofuse/methods/*.py`
-
-The source repository HEAD at copy time was
-`64b71f86d133fc0f2afa7f248dda3e42703e7bc3`, but the source working tree also
-contained uncommitted updates. Therefore the commit alone does not identify
-the algorithm. Every new CITEpool run records SHA-256 hashes for `runner.py`,
-`tree.py`, `methods/cluster.py`, and `methods/paramshared.py` in
-`cytofuse/run_summary.json` and the top-level `workflow_summary.json`.
-
-The import paths and source-location fingerprint code were adapted for package
-relative execution. No algorithm threshold or fitting rule was intentionally
-changed during bundling.
-
-On 2026-09-18 the sole implementation moved into `src/citepool/identity/_engine`.
-The original generic `methods/base.py`, `methods/align.py`, and `methods/atlas.py`
-were archived: they were not called by CITEpool's workflow. The active
-resolution-aware atlas remains in `tree.py`. Historical import compatibility
-is now centralized in `src/citepool_baseline/__init__.py`.
+The protein inference engine is part of CITEpool. It derives from the CytoFuse
+working tree at revision 64b71f86d133fc0f2afa7f248dda3e42703e7bc3 with local updates
+incorporated in September 2026. The protein run summary records fingerprints of the
+bundled fitting, alignment and tree code used for each run.

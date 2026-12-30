@@ -4,37 +4,23 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "citepool"
-version = "3.0.1"
-description = "Protein-marker cell identities, constrained RNA representation learning, and conserved RNA refinement"
+version = "4.0.0"
+description = "Cross-batch cell identities, RNA refinement, transfer and protein prediction for CITE-seq"
 readme = "README.md"
 requires-python = ">=3.10"
+license = {file = "LICENSE"}
 dependencies = [
-  "anndata",
-  "diptest",
-  "igraph",
-  "leidenalg",
-  "matplotlib",
-  "numpy",
-  "pandas",
-  "scanpy",
-  "scikit-learn",
-  "scikit-misc",
-  "scipy",
-  "scvi-tools>=1.3,<1.4",
-  "torch",
+  "anndata>=0.11,<0.12", "diptest>=0.10", "igraph", "leidenalg", "numpy>=1.26,<2.3",
+  "pandas>=2.1,<3", "scanpy>=1.11,<1.12", "scikit-learn>=1.5,<1.8", "scikit-misc",
+  "scipy>=1.11", "scvi-tools>=1.3.3,<1.4", "torch>=2.3"
 ]
 
 [project.optional-dependencies]
-benchmark = ["scib-metrics"]
-dev = ["build", "pytest"]
-
-[project.scripts]
-citepool = "citepool.__main__:main"
-citepool-baseline = "citepool_baseline.__main__:main"
+dev = ["build"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
-include = ["citepool", "citepool.*", "citepool_baseline"]
+include = ["citepool", "citepool.*"]
 
 [tool.setuptools.package-data]
 citepool = ["py.typed", "identity/_engine/PROVENANCE.md"]
