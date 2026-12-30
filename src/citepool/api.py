@@ -103,7 +103,10 @@ def fit_identity(
         names = np.asarray(ck["genes"], str)
         torch.save(ck, out / "root.pt")
         np.savez_compressed(
-            out / "root_scores.npz", logits=z, leaves=np.asarray(ck["leaves"], str)
+            out / "root_scores.npz",
+            logits=z,
+            leaves=np.asarray(ck["leaves"], str),
+            ids=a.obs_names.to_numpy(str),
         )
         full = (
             a if marker_reference is None else rna_counts(marker_reference)[a.obs_names].copy()

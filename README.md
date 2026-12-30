@@ -33,7 +33,7 @@ Each fit writes to a new or empty directory. Reopen this run with `cp.CITEpoolRu
 | Function | Purpose |
 | --- | --- |
 | `cp.fit(data, output_dir)` | Fit identities, an RNA embedding and a protein decoder. |
-| `cp.fit_identity(data, output_dir)` | Fit the protein tree and RNA classifiers. Read `.labels` for initial and refined calls and `.markers` for the selected RNA genes. |
+| `cp.fit_identity(data, output_dir)` | Fit the protein tree and RNA classifiers. Read `.labels` for initial and refined calls, `.root_pseudomarkers` for first-round RNA scores and `.markers` for the selected genes. |
 | `cp.transfer(tree, query, output_dir)` | Assign one RNA query batch using the frozen reference and query-specific adjustments. |
 | `cp.embed(data, output_dir, identity=tree)` | Fit the embedding and protein decoder from fixed identities. Supply `labels` indexed by cell ID for a joint reference and query run. |
 

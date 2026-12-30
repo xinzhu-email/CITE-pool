@@ -9,18 +9,97 @@ Large files. Prepared inputs for this section total about 918 MiB.
 Raw downloads may be much larger. See data/README.md before downloading.
 """
 
+from argparse import ArgumentParser
 from itertools import product
 from pathlib import Path
 
 import anndata as ad
-from scvi.model import SCANVI
+import numpy as np
+import pandas as pd
+from scipy import sparse
+from scipy.stats import pearsonr, spearmanr
+from sklearn.metrics import roc_auc_score
 
 import citepool as cp
+
+TARGETS = {"CD19": "B", "CD4": "CD4", "CD8": "CD8", "CD56": "NK", "CD14": "cMono"}
+
+
+def figure_2f(source, out):
+    """Hold out five antibodies from all three batches and score RNA pseudo-markers."""
+    cells = ad.read_h5ad(source)
+    antibody = cells.var["feature_types"].eq("Antibody Capture").to_numpy()
+    held_out = antibody & cells.var_names.isin(TARGETS)
+    if held_out.sum() != len(TARGETS) or set(cells.var_names[held_out]) != set(TARGETS):
+        raise ValueError("Expected exactly one antibody column for each held-out marker")
+
+    # Retain all RNA genes, including those named after held-out antibodies.
+    training = cells[:, ~held_out].copy()
+    training.obs = training.obs[["batch"]].copy()
+    tree = cp.fit_identity(training, out, resolution=1.0)
+    scores = tree.root_pseudomarkers.loc[cells.obs_names]
+
+    # Name each root after fitting. Local heads compare siblings only.
+    broad = cells.obs["subtype"].astype(str).str.split(".").str[0]
+    counts = pd.crosstab(tree.labels.root, broad)
+    groups = counts.idxmax(axis=1)
+    counts.assign(mapped=groups).to_csv(tree.path / "root_mapping.csv")
+    if not set(TARGETS.values()).issubset(groups.values):
+        raise ValueError("A target cell type has no matching root")
+    # A maximum preserves the range of independent sigmoid scores.
+    pseudo = pd.DataFrame(
+        {
+            marker: scores.loc[:, groups.index[groups == group]].max(axis=1)
+            for marker, group in TARGETS.items()
+        }
+    )
+    pseudo.to_csv(tree.path / "pseudo_markers.csv.gz", index_label="id")
+
+    # The complete 72-antibody panel is used only for evaluation.
+    x = cells.X[:, antibody]
+    log_adt = np.log1p((x.toarray() if sparse.issparse(x) else x).astype(float))
+    clr = pd.DataFrame(
+        log_adt - log_adt.mean(axis=1, keepdims=True),
+        index=cells.obs_names,
+        columns=cells.var_names[antibody],
+    )
+    rows = []
+    for marker, group in TARGETS.items():
+        y = broad.eq(group)
+        p, a = pseudo[marker], clr[marker]
+        rows.append(
+            [
+                marker,
+                group,
+                roc_auc_score(y, a),
+                roc_auc_score(y, p),
+                pearsonr(p, a).statistic,
+                spearmanr(p, a).statistic,
+            ]
+        )
+    columns = [
+        "marker",
+        "cell_type",
+        "protein_auroc",
+        "pseudo_marker_auroc",
+        "pearson",
+        "spearman",
+    ]
+    pd.DataFrame(rows, columns=columns).to_csv(tree.path / "figure_2f.csv", index=False)
+
 
 if __name__ == "__main__":
     base = Path(__file__).resolve().parents[1]
     data = base / "data/section1"
     out = base / "outputs/section1"
+
+    parser = ArgumentParser()
+    parser.add_argument(
+        "--figure-2f-only", action="store_true", help="Run just the masked experiment"
+    )
+    if parser.parse_args().figure_2f_only:
+        figure_2f(data / "intersection/expr2.h5ad", out / "masked")
+        raise SystemExit(0)
 
     cases = list(product(("intersection", "full_panel"), ("expr1", "expr2", "expr3")))
     if not all((data / panel / f"{exp}.h5ad").is_file() for panel, exp in cases):
@@ -34,17 +113,4 @@ if __name__ == "__main__":
             dest = out / panel / experiment / f"r{resolution:.1f}"
             cp.fit(source, dest, resolution=resolution)
 
-    # Refit the 3-batch experiment without five antibodies. Keep namesake RNA genes.
-    cells = ad.read_h5ad(data / "intersection/expr2.h5ad")
-    held_out = ["CD19", "CD4", "CD8", "CD56", "CD14"]
-    antibody = cells.var["feature_types"].eq("Antibody Capture").to_numpy()
-    remove = antibody & cells.var_names.isin(held_out)
-    if set(cells.var_names[remove]) != set(held_out):
-        raise ValueError("Expected all five held-out antibodies in the intersection panel")
-    run = cp.fit(cells[:, ~remove].copy(), out / "masked", resolution=1.0)
-
-    # Save the masked model's identity probabilities for the zero-shot comparison.
-    model = SCANVI.load(
-        run.path / "representation/scanvi_model", adata=run.read(), accelerator="cpu"
-    )
-    model.predict(soft=True).to_csv(run.path / "probabilities.csv.gz", index_label="id")
+    figure_2f(data / "intersection/expr2.h5ad", out / "masked")

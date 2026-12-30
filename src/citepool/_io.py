@@ -7,6 +7,7 @@ import anndata as ad
 import pandas as pd
 import numpy as np
 from scipy import sparse
+from scipy.special import expit
 import torch
 from ._counts import _validate_counts
 
@@ -76,6 +77,19 @@ class IdentityRun:
         return pd.read_csv(
             self.path / "predictions.csv.gz", dtype=str, keep_default_na=False
         ).set_index("id")
+
+    @property
+    def root_pseudomarkers(self) -> pd.DataFrame:
+        """Independent sigmoid scores from the first RNA heads, before local splits."""
+        calls = self.labels
+        with np.load(self.path / "root_scores.npz") as scores:
+            z = scores["logits"].astype(np.float64)
+            names = scores["leaves"]
+            if "ids" in scores and not np.array_equal(scores["ids"], calls.index):
+                raise ValueError("Root scores and cell IDs are out of order")
+        if not np.isfinite(z).all() or not np.array_equal(names[z.argmax(1)], calls.root):
+            raise ValueError("Root scores disagree with the assigned identities")
+        return pd.DataFrame(expit(z), index=calls.index, columns=names)
 
     @property
     def markers(self):
